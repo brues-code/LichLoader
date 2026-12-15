@@ -43,6 +43,10 @@ LPWSTR* FromTextFile(LPCWSTR pFileName, int* nLinesRead, BOOL ignoreComments) {
 	int pMaxLines = 4;
 
 	LPSTR pCurrent = pContent;
+	// Skip a UTF-8 byte order mark, which Notepad ("UTF-8 with BOM") and PowerShell write
+	if(strncmp(pCurrent, "\xEF\xBB\xBF", 3) == 0) {
+		pCurrent += 3;
+	}
 	// Keep reading from the current position in the buffer until we reach NUL
 	while(*pCurrent) {
 		// Find the end of the current line

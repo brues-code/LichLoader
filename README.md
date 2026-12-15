@@ -1,34 +1,32 @@
 # LichLoader
 
-A minimal DLL-injection launcher for **World of Warcraft: Wrath of the Lich King (3.3.5a)**.
+A minimal DLL loader for **World of Warcraft: Wrath of the Lich King (3.3.5a, build 12340)**.
 
-LichLoader starts `WoW.exe` in a suspended state, injects the DLLs listed in `lichloader.txt`, and resumes the game. It performs no hooking, memory scanning, or patching of its own — it exists purely as a load mechanism for separate community DLLs that do.
+LichLoader starts `WoW.exe`, and early in the game's startup loads the DLLs listed in `lichloader.txt`. It does no game patching of its own: it exists only to load separate community DLLs that do.
 
 It ships as two files:
 
-- **`LichLoader.exe`** — the launcher. Injects the DLLs and starts the game.
-- **`LichCore.dll`** — a tiny coordinator, injected automatically before your DLLs. It gives each DLL an optional, ordered, post-boot initialization callback (`Load()`). DLLs that only install hooks from `DllMain` don't need it and are unaffected.
+- **`LichLoader.exe`**: the launcher. Starts the game and injects `LichCore.dll`.
+- **`LichCore.dll`**: the in-game loader. Loads the DLLs in `lichloader.txt`, in order, and calls each one's optional `Load()` callback.
 
 ## How it works
 
 **Launcher (`LichLoader.exe`), while the game is suspended:**
 
-1. `CreateProcess(WoW.exe, ..., CREATE_SUSPENDED, ...)` — the game's main thread is created but not started.
-2. Inject `LichCore.dll` first, then each path in `lichloader.txt`, in order:
-   - Allocate memory in the target and copy the wide DLL path into it (`VirtualAllocEx` + `WriteProcessMemory`).
-   - `CreateRemoteThread` with `lpStartAddress = &LoadLibraryW` and the remote path as its argument. This works because `kernel32.dll` is mapped at the same base in both processes.
-   - Wait for the thread, read its exit code (= `LoadLibraryW`'s `HMODULE`). Zero means the load failed and the launcher aborts with a message box.
-3. `ResumeThread` — by the time the game executes a single instruction, every injected DLL's `DllMain(DLL_PROCESS_ATTACH)` has already run, which is the window for installing hooks before the engine touches anything.
+1. `CreateProcess(WoW.exe, ..., CREATE_SUSPENDED, ...)`: the game's main thread is created but not started.
+2. Inject `LichCore.dll`: copy its path into the game (`VirtualAllocEx` + `WriteProcessMemory`), then run `LoadLibraryW` on it with `CreateRemoteThread`. This works because `kernel32.dll` is mapped at the same address in both processes. If LichCore fails to load, the launcher stops the game and shows a message.
+3. `ResumeThread`: the game starts.
 
-**Coordinator (`LichCore.dll`), after the game boots:**
+**In-game loader (`LichCore.dll`):**
 
-4. Its `DllMain` places one hook on the login-screen UI init. When that runs — on the main thread, with the engine up, outside the loader lock — `LichCore` calls each listed DLL's exported `Load()` once, in `lichloader.txt` order. `Load()` is optional; DLLs that don't export it are skipped.
+4. While the game is still suspended, LichCore checks that `WoW.exe` is build 12340 and hooks `InitializeGlobal`, one of the first functions the game runs.
+5. When the game calls `InitializeGlobal`, LichCore loads each DLL in `lichloader.txt`, in order, then calls each one's exported `Load()`, in the same order. This happens on the main thread, outside the Windows loader lock, before the game opens its data files or starts the engine. If a DLL fails to load, LichCore shows the Windows error (for example, error 193 for a 64-bit DLL) and continues with the next one.
 
 ## Requirements
 
 - Windows.
 - A 32-bit 3.3.5a `WoW.exe` (build 12340 — the standard 3.3.5a client).
-- DLLs you want to inject must also be **Win32 (x86)** — a load failure with no obvious reason is almost always an accidentally x64-built consumer DLL.
+- DLLs you want to load must also be **Win32 (x86)**. A 64-bit DLL fails with error 193, "%1 is not a valid Win32 application".
 
 The launcher and `LichCore.dll` are built x86 for the same reason: `CreateRemoteThread` into a 32-bit target needs a 32-bit `LoadLibraryW` address, which a 64-bit process can't provide.
 
@@ -47,7 +45,7 @@ WoW/
 └── ...
 ```
 
-`lichloader.txt` is plain UTF-8, one DLL path per line, `#` introduces a comment. Relative paths resolve against the WoW directory; absolute paths are honored as-is. Lines pointing at files that don't exist are silently skipped — that lets you keep entries for optional/disabled mods without editing the file every time. **Do not list `LichCore.dll`** — the launcher injects it automatically.
+`lichloader.txt` is plain UTF-8, one DLL path per line, `#` introduces a comment. Relative paths resolve against the WoW directory; absolute paths are honored as-is. Lines pointing at files that don't exist are silently skipped, so you can keep entries for optional or disabled mods without editing the file every time. The order of the lines is the load order. **Do not list `LichCore.dll`**: the launcher injects it automatically.
 
 Example `lichloader.txt`:
 
@@ -61,20 +59,20 @@ mods/experimental.dll
 
 Any CLI arguments passed to `LichLoader.exe` are forwarded verbatim to `WoW.exe`, so shortcuts that pass realmlist overrides or `-console` keep working.
 
-## For DLL authors — the `Load()` callback
+## For DLL authors: the `Load()` callback
 
-Installing engine hooks from `DllMain(DLL_PROCESS_ATTACH)` works as it always has: the process is suspended at that point, so your hooks are in place before any game code runs. Most DLLs need nothing more.
+Your DLL's `DllMain` runs when LichCore loads it, early in the game's startup, before the data files, the engine, the Lua state and the login screen exist. Hooks you install then are in place before the game reaches the hooked functions.
 
-For work that `DllMain` **can't** safely do — `LoadLibrary`, spawning threads, reading engine globals, calling into sibling DLLs — export a `Load()` callback and `LichCore.dll` will call it once, on the main thread, after the engine is up and outside the loader lock, in `lichloader.txt` order:
+For work that `DllMain` **can't** safely do (`LoadLibrary`, starting threads, enabling hooks, calling into sibling DLLs), export a `Load()` callback. LichCore calls it once, on the main thread and outside the loader lock, after all the DLLs in `lichloader.txt` are loaded, in list order:
 
 ```cpp
 extern "C" __declspec(dllexport) unsigned long __cdecl Load(void) {
-    // Post-boot init. Return 0 on success, nonzero to report a failure.
+    // Return 0 on success, nonzero to report a failure.
     return 0;
 }
 ```
 
-`Load()` dispatch requires the standard build-12340 client; on other builds your DLL still loads, but the callback won't fire. Put anything correctness-critical in `DllMain`. Full contract and lifecycle: [docs/CONSUMER_INTEGRATION.md](docs/CONSUMER_INTEGRATION.md).
+`Load()` runs before the engine is up. To act on engine state, hook the function that creates it. Full contract, boot timeline and hook points: [docs/CONSUMER_INTEGRATION.md](docs/CONSUMER_INTEGRATION.md).
 
 ## Compatibility with awesome_wotlk
 
@@ -84,7 +82,7 @@ extern "C" __declspec(dllexport) unsigned long __cdecl Load(void) {
 AwesomeWotlkLib.dll
 ```
 
-That's all. It installs its hooks from `DllMain` while the main thread is still suspended (no `Load()` needed), so they're in place before the engine starts — exactly as if it were loaded by any other launcher.
+That's all. It installs its hooks from `DllMain` (no `Load()` needed). LichCore loads it before the engine starts, so its hooks are in place before the game reaches any of the functions it hooks.
 
 ## Building
 

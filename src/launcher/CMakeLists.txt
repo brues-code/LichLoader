@@ -1,10 +1,9 @@
 add_executable(lichloader_launcher WIN32
 	"main.c"
 	"cmdline.c"
+	"inject.c"
 
-	"${CMAKE_SOURCE_DIR}/src/loader.c"
 	"${CMAKE_SOURCE_DIR}/src/os.c"
-	"${CMAKE_SOURCE_DIR}/src/textfile.c"
 
 	"${CMAKE_SOURCE_DIR}/res/lichloader.rc"
 )

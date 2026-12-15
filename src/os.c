@@ -3,10 +3,12 @@
 #include "macros.h"
 #include "os.h"
 
-LPWSTR GetLastErrorMessage() {
+LPWSTR GetErrorMessage(DWORD error) {
 	LPWSTR pErrorStr = NULL;
-	DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM;
-	if(FormatMessage(flags, NULL, GetLastError(), 0, (LPWSTR)&pErrorStr, 0, NULL)) {
+	// IGNORE_INSERTS: some messages (e.g. ERROR_BAD_EXE_FORMAT, "%1 is not a valid Win32
+	// application") contain inserts and fail to format without it
+	DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
+	if(FormatMessage(flags, NULL, error, 0, (LPWSTR)&pErrorStr, 0, NULL)) {
 		return pErrorStr;
 	}
 	return L"Unknown error";

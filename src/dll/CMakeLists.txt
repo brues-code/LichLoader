@@ -1,8 +1,9 @@
 add_library(lichcore SHARED
 	"dll.c"
+	"loader.c"
+	"textfile.c"
 
-	"${CMAKE_SOURCE_DIR}/src/loader.c"
-	"${CMAKE_SOURCE_DIR}/src/textfile.c"
+	"${CMAKE_SOURCE_DIR}/src/os.c"
 )
 
 target_compile_features(lichcore PRIVATE c_std_99)

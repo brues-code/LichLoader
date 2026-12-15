@@ -3,7 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 
-#define MSGBUF_CHARS 512
+#define MSGBUF_CHARS 1024
 // Scratch buffer for debug/error messages
 static WCHAR g_msgBuffer[MSGBUF_CHARS] = {0};
 
